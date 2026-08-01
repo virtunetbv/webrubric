@@ -1,0 +1,45 @@
+{
+  "name": "webrubric",
+  "version": "0.1.0-alpha.0",
+  "description": "Browser-observable conformance benchmark for web applications, under a fixed, externally-owned, versioned rubric.",
+  "license": "MIT",
+  "author": "Virtunet B.V.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/virtunetbv/webrubric.git"
+  },
+  "type": "module",
+  "bin": {
+    "webrubric": "bin/webrubric"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "docker",
+    "docs",
+    "third-party",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "pretest": "npm run build",
+    "test": "vitest run",
+    "check:image-pin": "node scripts/check-image-pin.mjs",
+    "check:seccomp": "node scripts/check-seccomp-profile.mjs",
+    "check:licensing": "node scripts/check-licensing.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "playwright": "1.62.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "typescript": "7.0.2",
+    "vitest": "4.1.10"
+  }
+}

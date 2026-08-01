@@ -1,0 +1,112 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      # S0 opens no browser on the host; the pinned image is what carries them.
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:image-pin -- --registry
+      - run: npm run check:seccomp
+      - run: npm run check:licensing
+
+  container:
+    # The image is built for this job only and is never pushed or published.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: docker build -t webrubric:ci .
+
+      - name: the image does not run as root
+        run: test "$(docker run --rm --entrypoint id webrubric:ci -u)" != "0"
+
+      # The S0 seccomp contract, asserted on exact exit codes. `doctor` must accept only the
+      # required policy — not Docker's own default profile, and not unconfined.
+      - name: doctor exits 0 only with the required profile
+        run: |
+          set -u
+          expect() {
+            local want=$1; shift
+            local got=0
+            "$@" >/tmp/out 2>/tmp/err || got=$?
+            if [ "$got" != "$want" ]; then
+              echo "expected exit $want, got $got, for: $*" >&2
+              cat /tmp/out /tmp/err >&2
+              exit 1
+            fi
+            echo "ok (exit $got): $*"
+          }
+
+          # 1. Required hardened profile supplied → every precondition holds.
+          expect 0 docker run --rm \
+            --security-opt seccomp=./docker/seccomp-profile.json webrubric:ci doctor
+
+          # 2. Profile omitted → the runtime applies its own mode-2 default. Docker's denies
+          #    the user namespace; Podman 4.9.3's permits it but allows AF_ALG. `doctor`
+          #    observes both, so either default fails. This is the case S0-H2 reported.
+          expect 3 docker run --rm webrubric:ci doctor
+
+          # 3. Explicitly unconfined → no filter at all.
+          expect 3 docker run --rm --security-opt seccomp=unconfined webrubric:ci doctor
+
+      # `doctor` checks the policy; it does not open a browser. A profile can satisfy every
+      # check and still break Chromium's sandbox — that happened, by deleting upstream's
+      # capability-gated `chroot` rule. This is the infrastructure gate for that, and nothing
+      # more: no application, no measurement, no network, no data.
+      - name: chromium launches sandboxed under the shipped profile
+        run: |
+          set -eu
+          cat > /tmp/sandbox-smoke.cjs <<'JS'
+          const { chromium } = require("/opt/webrubric/node_modules/playwright");
+          const EXPECTED = "webrubric-sandbox-smoke";
+          (async () => {
+            const browser = await chromium.launch({ chromiumSandbox: true });
+            try {
+              const page = await browser.newPage();
+              await page.setContent(`<title>${EXPECTED}</title>`);
+              const title = await page.title();
+              if (title !== EXPECTED) throw new Error("unexpected title");
+              console.log("SANDBOX SMOKE OK");
+            } finally {
+              await browser.close();
+            }
+          })().catch(() => {
+            // No browser-supplied text is forwarded, here as anywhere else.
+            console.error("SANDBOX SMOKE FAILED");
+            process.exit(1);
+          });
+          JS
+          docker run --rm \
+            --security-opt seccomp=./docker/seccomp-profile.json \
+            -v /tmp/sandbox-smoke.cjs:/tmp/sandbox-smoke.cjs:ro \
+            --entrypoint node webrubric:ci /tmp/sandbox-smoke.cjs
+
+      # Mismatch test. The bind mount is also the honest demonstration of the operator boundary:
+      # whoever runs the container can replace the build-authored marker, so `doctor` is a
+      # precondition check against that marker, not attestation of the image.
+      - name: doctor exits 3 when the marker and package Playwright versions differ
+        run: |
+          set -eu
+          printf '1.62.0\n' > /tmp/wrong-version
+          got=0
+          docker run --rm \
+            --security-opt seccomp=./docker/seccomp-profile.json \
+            -v /tmp/wrong-version:/etc/webrubric/image-playwright-version:ro \
+            webrubric:ci doctor || got=$?
+          test "$got" = "3" || { echo "expected exit 3, got $got" >&2; exit 1; }

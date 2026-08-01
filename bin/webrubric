@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// WebRubric entrypoint — the last fail-closed output path (plan §14.1).
+//
+// Invariants, all load-bearing:
+//   * the only static import is node:fs, the one trusted built-in needed for synchronous
+//     fixed-byte stderr output;
+//   * both output buffers are precomputed before anything else can fail;
+//   * the process handlers are installed BEFORE any dynamic import, so a failure or a
+//     signal arriving during startup is already covered;
+//   * `emergency` takes no error argument and reads none, so no app-supplied byte can
+//     reach stdout or stderr through it.
+import fs from "node:fs";
+
+const INTERNAL_ERROR = Buffer.from("INTERNAL_ERROR\n");
+const CANCELLED = Buffer.from("CANCELLED\n");
+
+let entered = false;
+
+function emergency(bytes, code) {
+  // Re-entry guard: a second signal during teardown exits at once, with no further output.
+  if (entered) process.exit(code);
+  entered = true;
+  // Designed not to throw. If the write fails the observable outcome is no text — never
+  // inspection of the value that caused this.
+  try {
+    fs.writeSync(2, bytes);
+  } catch {}
+  process.exit(code);
+}
+
+const onInternalError = () => emergency(INTERNAL_ERROR, 6);
+const onCancelled = () => emergency(CANCELLED, 4);
+
+process.on("uncaughtException", onInternalError);
+process.on("unhandledRejection", onInternalError);
+process.on("SIGINT", onCancelled);
+process.on("SIGTERM", onCancelled);
+
+// The final catch covers both a failed dynamic import and a rejected dispatch, and
+// forwards no error.
+import("../dist/cli.js")
+  .then((command) => command.main(process.argv.slice(2)))
+  .catch(() => {
+    onInternalError();
+  });
