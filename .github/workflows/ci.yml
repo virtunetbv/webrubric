@@ -25,6 +25,7 @@ jobs:
       - run: npm run check:image-pin -- --registry
       - run: npm run check:seccomp
       - run: npm run check:licensing
+      - run: npm run check:schema
 
   container:
     # The image is built for this job only and is never pushed or published.

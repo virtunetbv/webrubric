@@ -17,6 +17,7 @@
     "dist",
     "docker",
     "docs",
+    "schema",
     "third-party",
     "LICENSE",
     "README.md"
@@ -27,15 +28,18 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "generate:schema": "npm run build && node scripts/generate-schema.mjs",
     "pretest": "npm run build",
     "test": "vitest run",
     "check:image-pin": "node scripts/check-image-pin.mjs",
     "check:seccomp": "node scripts/check-seccomp-profile.mjs",
     "check:licensing": "node scripts/check-licensing.mjs",
+    "check:schema": "npm run build && node scripts/generate-schema.mjs --check",
     "prepack": "npm run build"
   },
   "dependencies": {
-    "playwright": "1.62.1"
+    "playwright": "1.62.1",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "24.13.3",
