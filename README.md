@@ -20,14 +20,18 @@ Three statements bind every WebRubric report and are not softenable:
 
 ## Status
 
-Slice **S0** — scaffold. The only implemented command is `doctor`. No product command, no
-measurement path, no scoring, and no journey opens a browser in S0; manifests, runs, scoring,
-and comparison arrive in later slices.
+Slice **S1** — the manifest contract. Implemented commands are `doctor` and `validate`. `run`
+exists as a **preflight-only** surface: it validates the manifest, the `--base-url`, and the
+selected schedule exactly as `validate` does, then fails closed, because collection is not
+implemented yet.
 
-One browser does launch here: CI runs a single fixed sandbox smoke that opens in-memory content
-and closes, purely to prove the seccomp profile still permits a sandboxed Chromium. It is
-infrastructure verification, not product functionality — it measures nothing and reads no
-application.
+No product command, no measurement path, no scoring, and no journey opens a browser. Run units,
+evidence, probes, scoring, and comparison arrive in later slices.
+
+One browser does launch in this repository: CI runs a single fixed sandbox smoke that opens
+in-memory content and closes, purely to prove the seccomp profile still permits a sandboxed
+Chromium. It is infrastructure verification, not product functionality — it measures nothing and
+reads no application.
 
 ## Requirements
 
@@ -79,6 +83,22 @@ identifies the policy: Docker's default profile denies the user namespace but al
 the loaded filter is byte-identical to the shipped one — see the scope note in
 [docs/seccomp.md](docs/seccomp.md).
 
+## `webrubric validate`
+
+```sh
+webrubric validate --manifest ./benchmark/manifest.json [--include-holdout]
+```
+
+Validates the manifest against the v1 contract and prints the **selected schedule** — exactly
+the ordered samples `run` would execute for the same flags — plus the `manifestHash`. Exit 0 when
+the manifest is valid, 3 otherwise, with fixed error codes and operator-authored identifiers
+only. Holdout journeys appear in the schedule only under `--include-holdout`.
+
+The contract, the URL boundary, the schedule rules, and the hashing algorithms are documented in
+[docs/manifest.md](docs/manifest.md); the published JSON Schema is
+[`schema/manifest.v1.schema.json`](schema/manifest.v1.schema.json), generated from the Zod
+source of truth.
+
 ## Container
 
 ```sh
@@ -113,6 +133,8 @@ npm test                  # builds, then runs the functional tests
 npm run check:image-pin   # the FROM tag, digest, image metadata, pin, and lockfile agree
 npm run check:seccomp     # the profile still matches its exact contract against the upstream baseline
 npm run check:licensing   # required license copies are present and shipped
+npm run check:schema      # schema/manifest.v1.schema.json matches the Zod source of truth
+npm run generate:schema   # regenerate that artifact after changing the schema
 ```
 
 `npm run check:image-pin -- --registry` additionally verifies that the pinned digest is what

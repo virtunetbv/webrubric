@@ -9,13 +9,15 @@ Inspection was performed on 2026-08-01 against the tree locked by `package-lock.
 
 ## What is actually in the locked tree
 
-101 entries appear in the lockfile, most of them optional per-platform binaries that are not
-installed. The **runtime** (non-`dev`) closure that a production install resolves is:
+The lockfile carries 102 package entries excluding the root (`Object.keys(lock.packages)` minus
+the `""` root entry; every one of them is `node_modules/`-prefixed). Most are optional
+per-platform binaries that are not installed. The **runtime** (non-`dev`) closure that a production install resolves is:
 
 | Package | Version | License | License files present in the package |
 |---|---|---|---|
 | `playwright` | 1.62.1 | Apache-2.0 | `LICENSE`, `NOTICE` |
 | `playwright-core` | 1.62.1 | Apache-2.0 | `LICENSE`, `NOTICE` |
+| `zod` | 4.4.3 | MIT | `LICENSE` |
 | `fsevents` | 2.3.2 | optional, macOS only — not installed on Linux | — |
 
 Two MPL-2.0 packages appear in the tree — `lightningcss` and `lightningcss-linux-x64-gnu`
@@ -52,10 +54,11 @@ Apache-2.0 obligations for it:
 
 ### 1. npm tarball (`npm publish` / `npm pack`)
 
-Contains Virtunet-authored MIT files — `bin/`, `dist/`, `docs/`, `LICENSE`, `README.md` — the
-Apache-2.0 `docker/seccomp-profile.json`, and `third-party/moby-profiles/LICENSE`. No dependency
-code is bundled; dependencies are declared and fetched by the consumer's package manager, so no
-third-party license text has to be reproduced for them.
+Contains Virtunet-authored MIT files — `bin/`, `dist/`, `docs/`, `schema/`, `LICENSE`,
+`README.md` — the Apache-2.0 `docker/seccomp-profile.json`, and
+`third-party/moby-profiles/LICENSE`. No dependency code is bundled; dependencies are declared and
+fetched by the consumer's package manager, so no third-party license text has to be reproduced
+for them.
 
 **Obligation: satisfied.** MIT `LICENSE` at the tarball root; the Apache-2.0 copy, modification
 notice, and attribution ship alongside the file they cover.
@@ -67,10 +70,11 @@ Bundles, in Executable Form:
 - Virtunet's MIT code (`bin/`, `dist/`), accompanied by `LICENSE`, which the `Dockerfile` copies
   to `/opt/webrubric/LICENSE`;
 - the runtime dependency closure in `node_modules` after `npm prune --omit=dev` — currently
-  `playwright` and `playwright-core`, both Apache-2.0. `npm ci` installs each package's own
-  `LICENSE` and `NOTICE`, and nothing in the build removes them, so the §4(a) license copy and
-  §4(d) NOTICE text travel with the binary at
-  `/opt/webrubric/node_modules/playwright{,-core}/`;
+  `playwright` and `playwright-core` (Apache-2.0) and `zod` (MIT). `npm ci` installs each
+  package's own `LICENSE` and `NOTICE`, and nothing in the build removes them, so the Apache-2.0
+  §4(a) license copy and §4(d) NOTICE text travel with the binary at
+  `/opt/webrubric/node_modules/playwright{,-core}/`, and zod's MIT notice at
+  `/opt/webrubric/node_modules/zod/LICENSE`;
 - everything already present in the pinned base
   `mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e…` — Ubuntu 24.04, Node.js 24, and
   the Chromium, Firefox, and WebKit builds under `/ms-playwright`.
@@ -83,8 +87,8 @@ from the host, so shipping it inside would serve no purpose.
 **Obligation for the base image: UNVERIFIED.** A digest identifies bytes; it does not establish
 that redistributing those bytes carries every required license, notice, and source offer. The
 base aggregates Ubuntu, Node.js, and three browser engines under many licenses, several of them
-copyleft, and none of that material has been inventoried or read back here. Slice S0 makes no
-compliance claim for it.
+copyleft, and none of that material has been inventoried or read back here. No
+compliance claim is made for it.
 
 Consequences, binding:
 
@@ -108,7 +112,7 @@ one third-party file the archive carries.
 
 If a future release archive ever ships a built and vendored tree, it becomes a bundled artifact
 in exactly the sense the container image is, and it carries the same obligations, including the
-MPL-2.0 notice below. No such archive is produced at S0.
+MPL-2.0 notice below. No such archive is produced as of slice S1.
 
 ## Summary
 
@@ -119,7 +123,7 @@ MPL-2.0 notice below. No such archive is produced at S0.
 | container image — pinned base | Ubuntu, Node.js, three browser engines | full license/notice/source inventory | **UNVERIFIED — publication blocked** |
 | release archive | the vendored seccomp profile (Apache-2.0) | MIT license, Apache-2.0 copy, modification notice | satisfied |
 
-No MPL-2.0 code is distributed in any format at S0. When that changes at S3, the container image
+No MPL-2.0 code is distributed in any format as of slice S1. When that changes at S3, the container image
 and any bundled archive gain a `THIRD-PARTY-NOTICES.md` carrying the §3.2(a) source-availability
 notice — naming the package, exact version, license, and source URL — alongside the unmodified
 `node_modules/axe-core/LICENSE`, before any artifact is published.
