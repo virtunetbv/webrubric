@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { REPO_ENTRYPOINT, REPO_ROOT, runEntrypoint } from "./support/entrypoint.js";
-import { VALID_ENV, mutate, validManifest, writeManifest } from "./support/manifest.js";
+import { VALID_ENV, mutate, shortTimeouts, validManifest, writeManifest } from "./support/manifest.js";
 
 /**
  * Public CLI behavior for `validate` and `run` preflight — plan §7.3, §18 S1. These run the
@@ -130,8 +130,10 @@ describe("validate and run at the installed entrypoint", () => {
     }
   });
 
-  it("fails closed on a valid manifest: run collection is not implemented in S1", async () => {
-    const path = writeManifest(validManifest());
+  it("reaches collection on a valid manifest and fails closed when the target is unreachable", async () => {
+    // S2 replaced the S1 `RUN_NOT_IMPLEMENTED` stub: preflight passes, collection starts, and
+    // an unreachable target is a measurement failure — exit 4, nothing finalized (§7.4).
+    const path = writeManifest(shortTimeouts(validManifest()));
     const result = await cli([
       "run",
       "--manifest",
@@ -145,8 +147,8 @@ describe("validate and run at the installed entrypoint", () => {
       "--unit-ordinal",
       "2",
     ]);
-    expect(result.code).toBe(3);
-    expect(result.stderr).toBe("ERROR RUN_NOT_IMPLEMENTED\n");
+    expect(result.code).toBe(4);
+    expect(result.stderr).toBe("ERROR READINESS_TIMEOUT\n");
     expect(result.stdout).toBe("");
   });
 
@@ -178,8 +180,8 @@ describe("validate and run at the installed entrypoint", () => {
  * never reach a browser launch. Asserted statically over the built module graph reachable from
  * the entrypoint's dynamic import target.
  */
-describe("no browser import on the S1 command path", () => {
-  it("has no module reachable from dist/cli.js that imports playwright", () => {
+describe("the browser boundary", () => {
+  it("imports playwright only in the driver, and reaches the driver only dynamically", () => {
     const distDir = join(REPO_ROOT, "dist");
     const files: string[] = [];
     const walk = (directory: string): void => {
@@ -192,15 +194,26 @@ describe("no browser import on the S1 command path", () => {
     walk(distDir);
     expect(files.length).toBeGreaterThan(0);
 
-    for (const file of files) {
+    // `require.resolve("playwright")` in doctor reads the installed version without loading
+    // the package; an import or require of it would actually load browser code.
+    const importers = files.filter((file) => {
       const source = readFileSync(file, "utf8");
-      // `require.resolve("playwright")` in doctor reads the installed version without loading
-      // the package; an import or require of it would actually load browser code.
-      const importsPlaywright =
+      return (
         /(?:^|[^.\w])import\s+[^;]*from\s*["']playwright["']/.test(source) ||
         /(?:^|[^.\w])import\s*\(\s*["']playwright["']\s*\)/.test(source) ||
-        /(?<!\.resolve\()\brequire\s*\(\s*["']playwright["']\s*\)/.test(source);
-      expect(importsPlaywright, file).toBe(false);
+        /(?<!\.resolve\()\brequire\s*\(\s*["']playwright["']\s*\)/.test(source)
+      );
+    });
+    // Exactly one module may touch a browser: the driver.
+    expect(importers.map((file) => file.replace(`${distDir}/`, ""))).toEqual(["run/driver.js"]);
+
+    // And nothing static reaches it: `doctor`, `validate`, and `probe` must not load a browser
+    // module at all, and `run` must not load one until preflight has passed.
+    for (const file of files) {
+      const source = readFileSync(file, "utf8");
+      expect(/import\s+[^;]*from\s*["'][^"']*driver\.js["']/.test(source), file).toBe(false);
     }
+    const executor = readFileSync(join(distDir, "run", "execute.js"), "utf8");
+    expect(executor).toMatch(/await import\(\s*["']\.\/driver\.js["']\s*\)/);
   });
 });

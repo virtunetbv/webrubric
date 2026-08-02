@@ -225,8 +225,9 @@ const secretRef = z.object({ envVar: envVarName, sensitivity: z.enum(["low", "hi
  * - `form` drives a declarative step sequence whose every input operand is a declared secret
  *   reference.
  * - `storageState` performs no steps; it names the environment variable carrying the stored
- *   state, which must itself be declared. Loading that state is later-slice work — nothing here
- *   reads a file, a path, or a command.
+ *   state, which must itself be declared. Nothing here reads a file, a path, or a command: the
+ *   manifest carries the variable's *name*, and `run` decodes its runtime value and applies it to
+ *   every fresh sample context.
  *
  * `stateEffect: "may-mutate"` is schema-rejected in both configured modes: auth runs before
  * every sample, so a mutating auth would mutate once per sample (§7.1, s4-1).

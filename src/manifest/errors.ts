@@ -52,8 +52,7 @@ export type ValidationCode =
   // CLI
   | "UNIT_ORDINAL_OUT_OF_RANGE"
   | "LABEL_INVALID"
-  | "OUT_INVALID"
-  | "RUN_NOT_IMPLEMENTED";
+  | "OUT_INVALID";
 
 export interface Finding {
   readonly code: ValidationCode;

@@ -6,6 +6,10 @@ import { loadManifest } from "./manifest/load.js";
 import { formatSchedule } from "./manifest/schedule.js";
 import { checkSameOrigin } from "./manifest/paths.js";
 import { parseBaseUrl } from "./manifest/url.js";
+import { RunError, formatRunError } from "./run/errors.js";
+import { executeRun } from "./run/execute.js";
+import { lifecyclePhase, waitForGate } from "./run/lifecycle.js";
+import { observeState } from "./run/state.js";
 
 /**
  * Argument parsing and per-command exit mapping only (plan §6.3, §7.4). Exit codes 4
@@ -17,8 +21,9 @@ const USAGE = [
   "usage:",
   "  webrubric doctor",
   "  webrubric validate --manifest <path> [--include-holdout]",
+  "  webrubric probe --manifest <path> --base-url <url>",
   "  webrubric run --manifest <path> --base-url <url> --label <name> --out <dir>",
-  "                --unit-ordinal <N> [--include-holdout]",
+  "                --unit-ordinal <N> [--include-holdout] [--capture-diagnostics]",
 ].join("\n");
 
 /**
@@ -33,6 +38,7 @@ const OPTIONS = {
   out: { type: "string", multiple: true },
   "unit-ordinal": { type: "string", multiple: true },
   "include-holdout": { type: "boolean", multiple: true },
+  "capture-diagnostics": { type: "boolean", multiple: true },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -42,7 +48,8 @@ type Options = Partial<Record<OptionName, string | boolean>>;
 const ACCEPTED: Readonly<Record<string, readonly OptionName[]>> = {
   doctor: [],
   validate: ["manifest", "include-holdout"],
-  run: ["manifest", "base-url", "label", "out", "unit-ordinal", "include-holdout"],
+  probe: ["manifest", "base-url"],
+  run: ["manifest", "base-url", "label", "out", "unit-ordinal", "include-holdout", "capture-diagnostics"],
 };
 
 /** Collapses the parsed options for one command, rejecting unaccepted and repeated flags. */
@@ -76,6 +83,12 @@ function fail(findings: readonly Finding[]): 3 {
   return 3;
 }
 
+/** Collection-stage failures are exit 4 with a fixed code and manifest-owned ids only. */
+function failRun(error: RunError): 4 {
+  process.stderr.write(`${formatRunError(error)}\n`);
+  return 4;
+}
+
 function usage(): 3 {
   process.stderr.write(`${USAGE}\n`);
   return 3;
@@ -107,12 +120,47 @@ function validate(options: Options): 0 | 3 {
 }
 
 /**
- * S1 `run` is preflight only. It invokes the same parser, schema validator, invariant validator,
- * base-url validator, and schedule selector as `validate`, before any later-slice path — so an
- * unsupported selected schedule is rejected with the identical message, whether or not the
- * operator ran `validate` first (§7.3, s5-1). Nothing here imports or opens a browser.
+ * `probe` prints `observedDigest` and nothing else, so an operator can produce
+ * `expectedDigest` for the manifest without hand-computing it (§7.1).
  */
-function run(options: Options): 3 {
+async function probe(options: Options): Promise<0 | 3 | 4> {
+  const manifestPath = options.manifest;
+  const baseUrlValue = options["base-url"];
+  if (typeof manifestPath !== "string" || typeof baseUrlValue !== "string") return usage();
+
+  const baseUrl = parseBaseUrl(baseUrlValue);
+  if (baseUrl === null) return fail([{ code: "BASE_URL_INVALID" }]);
+
+  let loaded;
+  try {
+    loaded = loadManifest(manifestPath, { includeHoldout: false });
+  } catch (error) {
+    if (error instanceof ValidationFailure) return fail(error.findings);
+    throw error;
+  }
+
+  const originFindings = checkSameOrigin(loaded.manifest, baseUrl);
+  if (originFindings.length > 0) return fail(originFindings);
+
+  try {
+    const digest = await observeState(baseUrl, loaded.manifest.target.preparedState.probe, {
+      timeoutMs: loaded.manifest.target.timeoutMs,
+    });
+    process.stdout.write(`${digest}\n`);
+    return 0;
+  } catch (error) {
+    if (error instanceof RunError) return failRun(error);
+    throw error;
+  }
+}
+
+/**
+ * `run` invokes the same parser, schema validator, invariant validator, base-url validator, and
+ * schedule selector as `validate` — in-process, before a browser is launched — so an unsupported
+ * selected schedule is rejected with the identical message whether or not `validate` ran first
+ * (§7.3, s5-1). Only after preflight passes does collection begin.
+ */
+async function run(options: Options): Promise<0 | 3 | 4> {
   const manifestPath = options.manifest;
   const baseUrlValue = options["base-url"];
   const label = options.label;
@@ -164,8 +212,60 @@ function run(options: Options): 3 {
   const originFindings = checkSameOrigin(loaded.manifest, baseUrl);
   if (originFindings.length > 0) return fail(originFindings);
 
-  // Preflight passed. Collection is S2; failing closed is the honest answer, not a partial run.
-  return fail([{ code: "RUN_NOT_IMPLEMENTED" }]);
+  // Preflight passed. Collection begins; from here failures are exit 4 (§7.4).
+  let cancelled = false;
+  let committed = false;
+  const onSignal = (): void => {
+    if (committed) {
+      // §14.1: a post-commit signal exits 4 while the committed unit stays complete.
+      process.stderr.write("CANCELLED\n");
+      process.exit(4);
+    }
+    if (cancelled) {
+      // A second signal during teardown exits at once, with no further output.
+      process.exit(4);
+    }
+    cancelled = true;
+  };
+  // The bootstrap's fixed pre-import path is replaced now that cancellation hooks are loaded
+  // (§14.1's first table row). The emergency uncaughtException/unhandledRejection handlers are
+  // untouched.
+  process.removeAllListeners("SIGINT");
+  process.removeAllListeners("SIGTERM");
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+
+  try {
+    await executeRun({
+      loaded,
+      manifestPath,
+      baseUrl,
+      label,
+      outDir: out,
+      unitOrdinal: ordinal,
+      diagnostic: options["capture-diagnostics"] === true,
+      env: process.env,
+      cancelled: () => cancelled,
+      onCommitted: () => {
+        committed = true;
+      },
+    });
+  } catch (error) {
+    if (cancelled) {
+      // Teardown is under way and nothing was finalized. The gate lets a test prove a *second*
+      // signal is delivered inside this window; it is inert when unconfigured.
+      lifecyclePhase("TEARDOWN");
+      await waitForGate("WEBRUBRIC_TEST_TEARDOWN_GATE", process.env);
+      process.stderr.write("CANCELLED\n");
+      return 4;
+    }
+    if (error instanceof RunError) return failRun(error);
+    throw error;
+  }
+
+  // Finalization only: no dimension, gate, score, stability, or comparison (§6.1, §7.4).
+  process.stdout.write(`FINALIZED unit-ordinal=${ordinal}\n`);
+  return 0;
 }
 
 export async function main(argv: readonly string[]): Promise<void> {
@@ -203,8 +303,11 @@ export async function main(argv: readonly string[]): Promise<void> {
     case "validate":
       process.exitCode = validate(options);
       return;
+    case "probe":
+      process.exitCode = await probe(options);
+      return;
     case "run":
-      process.exitCode = run(options);
+      process.exitCode = await run(options);
       return;
     default:
       process.exitCode = usage();

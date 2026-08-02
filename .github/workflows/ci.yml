@@ -33,6 +33,10 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: docker build -t webrubric:ci .
+      # A separate, disposable, non-production image for the opt-in S2 browser suite. Built from
+      # the repository as build context; it shares nothing with the production image beyond the
+      # pinned base, and it is never pushed.
+      - run: docker build -f Dockerfile.browser-tests -t webrubric-browser-tests:ci .
 
       - name: the image does not run as root
         run: test "$(docker run --rm --entrypoint id webrubric:ci -u)" != "0"
@@ -111,3 +115,21 @@ jobs:
             -v /tmp/wrong-version:/etc/webrubric/image-playwright-version:ro \
             webrubric:ci doctor || got=$?
           test "$got" = "3" || { echo "expected exit 3, got $got" >&2; exit 1; }
+
+      # The S2 browser suite: real sandboxed Chromium against test-local fixture servers only,
+      # non-root, under the shipped seccomp profile, with no inherited volume, secret,
+      # environment, identity, or namespace from any other container.
+      #
+      # `--network none`: the fixture binds loopback inside the container's own namespace, so the
+      # suite needs no network at all, and the parent proved the Chromium sandbox works without
+      # one. PID isolation is Docker's default and has no explicit "private" value, unlike Podman.
+      - name: S2 browser suite under the shipped seccomp profile
+        run: |
+          docker run --rm \
+            --security-opt seccomp=./docker/seccomp-profile.json \
+            --network none \
+            --ipc private \
+            webrubric-browser-tests:ci
+
+      - name: the browser-test image also runs as non-root
+        run: test "$(docker run --rm --entrypoint id webrubric-browser-tests:ci -u)" != "0"
