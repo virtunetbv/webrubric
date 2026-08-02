@@ -31,6 +31,8 @@
     "generate:schema": "npm run build && node scripts/generate-schema.mjs",
     "pretest": "npm run build",
     "test": "vitest run",
+    "test:browser": "npm run build && vitest run test/browser",
+    "fixture:static-site": "node fixtures/apps/static-site/server.mjs",
     "check:image-pin": "node scripts/check-image-pin.mjs",
     "check:seccomp": "node scripts/check-seccomp-profile.mjs",
     "check:licensing": "node scripts/check-licensing.mjs",

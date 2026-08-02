@@ -7,7 +7,7 @@ import { ValidationFailure, formatFindings, type ValidationCode } from "../src/m
 import { loadManifestFromBytes } from "../src/manifest/load.js";
 import { isBoundedPath } from "../src/manifest/url.js";
 import { REPO_ENTRYPOINT, runEntrypoint } from "./support/entrypoint.js";
-import { VALID_ENV, mutate, validManifest, writeManifest } from "./support/manifest.js";
+import { VALID_ENV, mutate, shortTimeouts, validManifest, writeManifest } from "./support/manifest.js";
 
 /**
  * Regressions for the independent S1 review (H1–H3, M1–M4, L1). Each case here is one the
@@ -321,7 +321,7 @@ describe("M4: per-command options at the installed entrypoint", () => {
     ["doctor", ["doctor", "--include-holdout"]],
     ["validate", ["validate", "--manifest", "/x", "--base-url", "https://a.example/"]],
     ["validate", ["validate", "--manifest", "/x", "--unit-ordinal", "1"]],
-    ["run", ["run", "--manifest", "/x", "--base-url", "https://a.example/", "--label", "l", "--out", "/o", "--unit-ordinal", "1", "--capture-diagnostics"]],
+    ["run", ["run", "--manifest", "/x", "--base-url", "https://a.example/", "--label", "l", "--out", "/o", "--unit-ordinal", "1", "--bogus-option"]],
   ])("rejects an option %s does not accept", async (_command, args) => {
     const result = await cli(args);
     expect(result.code).toBe(3);
@@ -359,9 +359,11 @@ describe("H2: run preflight resolves every path-bearing operand", () => {
     "1",
   ];
 
-  it("reaches RUN_NOT_IMPLEMENTED for a manifest whose paths all resolve same-origin", async () => {
-    const result = await cli(runArgs(writeManifest(validManifest())));
-    expect(result.code).toBe(3);
-    expect(result.stderr).toBe("ERROR RUN_NOT_IMPLEMENTED\n");
+  it("passes the same-origin preflight and proceeds to collection", async () => {
+    // Every path resolved same-origin, so preflight did not reject; the failure that follows is
+    // the unreachable target, which is exit 4 rather than the exit 3 of a manifest error.
+    const result = await cli(runArgs(writeManifest(shortTimeouts(validManifest()))));
+    expect(result.code).toBe(4);
+    expect(result.stderr).toBe("ERROR READINESS_TIMEOUT\n");
   });
 });

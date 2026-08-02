@@ -40,7 +40,8 @@ export interface FileTreeOptions {
   readonly exclude?: readonly string[];
 }
 
-interface Entry {
+/** One regular file reached by the walk: its NFC relative path and the path to read it from. */
+export interface TreeEntry {
   readonly relativePath: string;
   readonly absolutePath: string;
 }
@@ -53,8 +54,23 @@ const decodeName = (raw: Buffer): string => {
   }
 };
 
-function walk(root: string, options: FileTreeOptions): Entry[] {
-  const entries: Entry[] = [];
+/**
+ * The one tree walk in WebRubric, shared by `fileTreeHash` and the artifact index.
+ *
+ * Shared deliberately: the containment guarantees below — raw-byte names, a fatal UTF-8 decode,
+ * NFC-collision detection, `lstat` rather than `stat`, and rejected `.`/`..`/NUL components —
+ * are exactly the guarantees an artifact index needs. A second walker would be a second place for
+ * them to drift out of step.
+ *
+ * Entries come back byte-wise ascending by NFC relative path, which is the order both callers
+ * require.
+ */
+export function walkTree(root: string, options: FileTreeOptions = {}): TreeEntry[] {
+  // The supplied root must be a real directory. A symlinked root would silently move the walk
+  // outside the benchmark root.
+  if (!lstatSync(root).isDirectory()) throw new FileTreeError("NON_DIRECTORY_ROOT");
+
+  const entries: TreeEntry[] = [];
   /** Normalized relative path to the single on-disk path allowed to occupy it. */
   const seen = new Map<string, string>();
 
@@ -94,6 +110,9 @@ function walk(root: string, options: FileTreeOptions): Entry[] {
   };
 
   visit(root, "");
+  entries.sort((a, b) =>
+    Buffer.compare(Buffer.from(a.relativePath, "utf8"), Buffer.from(b.relativePath, "utf8")),
+  );
   return entries;
 }
 
@@ -104,15 +123,8 @@ const uint64be = (value: number | bigint): Buffer => {
 };
 
 export function fileTreeHash(root: string, options: FileTreeOptions = {}): string {
-  // The supplied root must be a real directory. A symlinked root would silently move the hash
-  // outside the benchmark root.
-  if (!lstatSync(root).isDirectory()) throw new FileTreeError("NON_DIRECTORY_ROOT");
-
-  const entries = walk(root, options);
-  // Byte-wise ascending order of the NFC UTF-8 relative path.
-  entries.sort((a, b) =>
-    Buffer.compare(Buffer.from(a.relativePath, "utf8"), Buffer.from(b.relativePath, "utf8")),
-  );
+  // Byte-wise ascending order of the NFC UTF-8 relative path is guaranteed by the walk.
+  const entries = walkTree(root, options);
 
   const digest = createHash("sha256");
   digest.update(uint64be(entries.length));

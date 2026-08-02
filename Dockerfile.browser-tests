@@ -1,0 +1,46 @@
+# Disposable, non-production test image for the opt-in S2 browser suite.
+#
+# It is built from the repository as build context — never from a production volume — and carries
+# the dev dependencies and test sources the production image deliberately omits. Nothing about it
+# is shipped: it exists to run `test/browser/*.browser.test.ts` once and be discarded.
+#
+# It inherits no volume, secret, environment, identity, PID or IPC namespace, service
+# supervision, or `/run/service` from any other container, and it reaches only test-local fixture
+# servers bound to loopback inside its own network namespace.
+#
+# Run it exactly as CI does — non-root, with the shipped seccomp profile:
+#
+#   podman build -f Dockerfile.browser-tests -t webrubric-browser-tests:disposable .
+#   podman run --rm \
+#     --security-opt seccomp=./docker/seccomp-profile.json \
+#     --network none \
+#     --ipc private \
+#     webrubric-browser-tests:disposable
+FROM mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e
+
+WORKDIR /opt/webrubric
+
+# Dev dependencies included on purpose: this image runs the test suite.
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY tsconfig.json tsconfig.test.json vitest.config.ts ./
+COPY src ./src
+COPY bin ./bin
+COPY test ./test
+COPY fixtures ./fixtures
+COPY schema ./schema
+RUN npm run build
+
+# Vitest bundles its TypeScript config beside the source and maintains a local cache. Keep this
+# disposable test tree writable by the non-root runner; the production image is unaffected.
+RUN chown -R pwuser:pwuser /opt/webrubric
+
+# The browser must not run as root against an untrusted application (§5, §6.2 B2). `pwuser` is
+# created by the base image; the tree is owned by it only inside this disposable test image.
+USER pwuser
+
+ENV WEBRUBRIC_BROWSER_TESTS=1
+# The suite launches Chromium with `chromiumSandbox: true`; the seccomp profile is supplied by
+# the runtime at `run` time and cannot be applied from here.
+CMD ["npx", "vitest", "run", "test/browser"]

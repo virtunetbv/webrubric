@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ValidationFailure, type ValidationCode } from "../src/manifest/errors.js";
 import { loadManifestFromBytes } from "../src/manifest/load.js";
 import { REPO_ENTRYPOINT, runEntrypoint } from "./support/entrypoint.js";
-import { VALID_ENV, mutate, validManifest, writeManifest } from "./support/manifest.js";
+import { VALID_ENV, mutate, shortTimeouts, validManifest, writeManifest } from "./support/manifest.js";
 
 /**
  * Regressions for the round-1 remediation review (H1, M1–M4, L1–L2). Each case here is one the
@@ -227,9 +227,11 @@ describe("M4: run label and output operands", () => {
   });
 
   it("accepts ordinary relative and absolute operator paths", async () => {
+    // The operand is accepted, so the failure that follows is the unreachable target rather
+    // than `OUT_INVALID`: S1 validated the string, S2 does the collecting.
     for (const out of ["units/unit-1", "/tmp/webrubric-units/unit-1", "./out"]) {
-      const result = await cli(runArgs(writeManifest(validManifest()), "candidate", out));
-      expect(result.stderr, out).toBe("ERROR RUN_NOT_IMPLEMENTED\n");
+      const result = await cli(runArgs(writeManifest(shortTimeouts(validManifest())), "candidate", out));
+      expect(result.stderr, out).toBe("ERROR READINESS_TIMEOUT\n");
     }
   });
 });

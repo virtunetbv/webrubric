@@ -175,3 +175,11 @@ export function mutate(apply: (manifest: any) => void): Record<string, unknown> 
   apply(manifest);
   return manifest;
 }
+
+/** Shortens readiness/probe waits so fail-closed CLI cases finish quickly. */
+export function shortTimeouts(manifest: Record<string, unknown>): Record<string, unknown> {
+  const target = (manifest as { target: { timeoutMs: number; pollMs: number } }).target;
+  target.timeoutMs = 300;
+  target.pollMs = 50;
+  return manifest;
+}
